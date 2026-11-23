@@ -50,3 +50,57 @@ extension UsageState {
         )
     }
 }
+
+// MARK: - Claude Code status-line snapshot
+
+/// `rate_limits` from the JSON Claude Code feeds its status-line command,
+/// saved to disk by `~/.claude/statusline-meter.sh`. Claude Code refreshes it
+/// from the headers of its own API responses, so reading it costs no request.
+struct ClaudeStatuslineWire: Decodable {
+    struct Window: Decodable {
+        let usedPercentage: Double?
+        let resetsAt: Double?
+
+        enum CodingKeys: String, CodingKey {
+            case usedPercentage = "used_percentage"
+            case resetsAt = "resets_at"
+        }
+    }
+
+    struct RateLimits: Decodable {
+        let fiveHour: Window?
+        let sevenDay: Window?
+
+        enum CodingKeys: String, CodingKey {
+            case fiveHour = "five_hour"
+            case sevenDay = "seven_day"
+        }
+    }
+
+    let rateLimits: RateLimits?
+
+    enum CodingKeys: String, CodingKey {
+        case rateLimits = "rate_limits"
+    }
+}
+
+extension UsageWindow {
+    init?(statusline wire: ClaudeStatuslineWire.Window, kind: UsageWindowKind) {
+        guard let used = wire.usedPercentage else { return nil }
+        self.kind = kind
+        usedPercent = used
+        resetsAt = wire.resetsAt.map { Date(timeIntervalSince1970: $0) }
+        durationMinutes = nil
+    }
+}
+
+extension UsageState {
+    static func from(statusline limits: ClaudeStatuslineWire.RateLimits, lastUpdated: Date) -> UsageState {
+        UsageState(
+            primary: limits.fiveHour.flatMap { UsageWindow(statusline: $0, kind: .fiveHour) },
+            secondary: limits.sevenDay.flatMap { UsageWindow(statusline: $0, kind: .weekly) },
+            lastUpdated: lastUpdated,
+            connectionStatus: .connected
+        )
+    }
+}

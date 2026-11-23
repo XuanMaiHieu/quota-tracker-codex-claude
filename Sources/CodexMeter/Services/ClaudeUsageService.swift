@@ -5,9 +5,12 @@ enum ClaudeUsageError: LocalizedError {
     case missingCredentials
     case keychainAccessDenied
     case requestFailed(Int)
+    /// HTTP 429; `retryAfter` comes from the server's `retry-after` header.
+    case rateLimited(retryAfter: TimeInterval?)
 
     var errorDescription: String? {
         switch self {
+        case .rateLimited: return "rate limited"
         case .missingCredentials: return "not logged in"
         case .keychainAccessDenied: return "Keychain access needed – click Refresh and choose Always Allow"
         case .requestFailed(let code): return "HTTP \(code)"
@@ -18,6 +21,23 @@ enum ClaudeUsageError: LocalizedError {
 /// Reads Claude Code's own OAuth token and calls the same usage endpoint the
 /// CLI uses for its own quota display. No RPC/process involved, unlike Codex.
 struct ClaudeUsageService {
+    static let statuslineSnapshotPath = (NSHomeDirectory() as NSString)
+        .appendingPathComponent(".claude/codexmeter-statusline.json")
+
+    /// Usage from Claude Code's last status-line render, if it was written within
+    /// `maxAge` (i.e. Claude Code is in active use). Free: no network request.
+    func readStatuslineSnapshot(maxAge: TimeInterval) -> UsageState? {
+        let path = Self.statuslineSnapshotPath
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let modified = attrs[.modificationDate] as? Date,
+              Date().timeIntervalSince(modified) <= maxAge,
+              let data = FileManager.default.contents(atPath: path),
+              let limits = try? JSONDecoder().decode(ClaudeStatuslineWire.self, from: data).rateLimits
+        else { return nil }
+        let state = UsageState.from(statusline: limits, lastUpdated: modified)
+        return state.primary == nil && state.secondary == nil ? nil : state
+    }
+
     func fetchUsage() async throws -> ClaudeUsageResponseWire {
         let token = try Self.resolveAccessToken()
 
@@ -25,12 +45,16 @@ struct ClaudeUsageService {
         request.setValue("application/json", forHTTPHeaderField: "accept")
         request.setValue("oauth-2025-04-20", forHTTPHeaderField: "anthropic-beta")
         request.setValue("Bearer \(token)", forHTTPHeaderField: "authorization")
-        request.setValue("codex-meter/1.0", forHTTPHeaderField: "user-agent")
+        request.setValue("claude-code/2.1.0", forHTTPHeaderField: "user-agent")
         request.timeoutInterval = 5
 
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             let code = (response as? HTTPURLResponse)?.statusCode ?? -1
+            if code == 429 {
+                let header = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "retry-after")
+                throw ClaudeUsageError.rateLimited(retryAfter: header.flatMap(TimeInterval.init))
+            }
             throw ClaudeUsageError.requestFailed(code)
         }
         return try JSONDecoder().decode(ClaudeUsageResponseWire.self, from: data)

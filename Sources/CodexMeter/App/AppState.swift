@@ -17,6 +17,7 @@ final class AppState: ObservableObject {
     private var agyBaseURL = ""
     private var cancellables: Set<AnyCancellable> = []
     private var pollingTask: Task<Void, Never>?
+    private var claudeSnapshotTask: Task<Void, Never>?
 
     /// How long after boot the OS/network needs to fully settle before it's worth
     /// even trying — a login item can be launched by macOS well before Wi-Fi and
@@ -142,7 +143,7 @@ final class AppState: ObservableObject {
             }
         }
         if showClaude {
-            fetchClaudeUsage()
+            fetchClaudeUsage(manual: true)
         }
         if showAgy {
             fetchAgy()
@@ -167,6 +168,15 @@ final class AppState: ObservableObject {
                 if self.showAgy {
                     self.fetchAgy()
                 }
+            }
+        }
+        // The status-line snapshot is a local file read, so follow it closely.
+        claudeSnapshotTask?.cancel()
+        claudeSnapshotTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                if self.showClaude { self.applyClaudeStatuslineSnapshot() }
             }
         }
     }
@@ -203,13 +213,110 @@ final class AppState: ObservableObject {
     /// Independent of the Codex process/RPC connection: this is a plain HTTPS
     /// call using Claude Code's own OAuth token, so it can succeed or fail on
     /// its own regardless of Codex's connection state.
-    private func fetchClaudeUsage() {
+    ///
+    /// Two sources, merged (see `mergeClaude`):
+    /// 1. Claude Code's status line (via `~/.claude/statusline-meter.sh`) writes
+    ///    `rate_limits` to disk on every render. Free, but only as fresh as that
+    ///    session's last API response, misses usage from other surfaces
+    ///    (claude.ai, Cowork, other sessions) and an idle session can overwrite
+    ///    it with older numbers.
+    /// 2. /oauth/usage, the source of truth, rate-limited per token (shared with
+    ///    the `claude` CLI): polled every `claudeApiInterval`, which starts at
+    ///    30s, doubles on each 429 (up to 5 min, never below `retry-after`) and
+    ///    drops back to 30s after a success.
+    private static let claudeBaseInterval: TimeInterval = 30
+    private static let claudeMaxInterval: TimeInterval = 300
+    private var claudeApiInterval: TimeInterval = claudeBaseInterval
+    /// Snapshots older than a 5-hour window can't say anything current.
+    private static let claudeStatuslineMaxAge: TimeInterval = 5 * 3600
+    private var claudeLastAttempt = Date.distantPast
+    private var claudeRateLimitedUntil = Date.distantPast
+    private var claudeApiState: UsageState?
+    private var claudeSnapshotState: UsageState?
+    private var claudeHasData: Bool { claudeApiState != nil || claudeSnapshotState != nil }
+
+    private func applyClaudeStatuslineSnapshot() {
+        guard let snapshot = claudeUsageService.readStatuslineSnapshot(maxAge: Self.claudeStatuslineMaxAge)
+        else { return }
+        // Several sessions share the file; an idle one can rewrite older numbers.
+        claudeSnapshotState = claudeSnapshotState.map { Self.mergeClaude(api: $0, snapshot: snapshot) } ?? snapshot
+        publishClaude()
+    }
+
+    private func publishClaude() {
+        let merged = Self.mergeClaude(api: claudeApiState, snapshot: claudeSnapshotState)
+        // Skip no-op assignments so the 2s snapshot loop doesn't redraw for nothing.
+        if merged.primary?.usedPercent != claudeUsage.primary?.usedPercent
+            || merged.secondary?.usedPercent != claudeUsage.secondary?.usedPercent
+            || merged.primary?.resetsAt != claudeUsage.primary?.resetsAt
+            || merged.secondary?.resetsAt != claudeUsage.secondary?.resetsAt
+            || merged.lastUpdated != claudeUsage.lastUpdated
+            || merged.connectionStatus != claudeUsage.connectionStatus {
+            claudeUsage = merged
+        }
+    }
+
+    /// Usage only grows inside a window, so per window: the later reset wins
+    /// (a new window started), and for the same window the higher number wins
+    /// (the other source just hasn't caught up yet).
+    private static func mergeClaude(api: UsageState?, snapshot: UsageState?) -> UsageState {
+        guard let api else { return snapshot ?? .notConnected }
+        guard let snapshot else { return api }
+        func pick(_ a: UsageWindow?, _ b: UsageWindow?) -> UsageWindow? {
+            guard let a else { return b }
+            guard let b else { return a }
+            let ra = a.resetsAt ?? .distantPast, rb = b.resetsAt ?? .distantPast
+            // API resets carry sub-second noise; the status line is whole seconds.
+            if abs(ra.timeIntervalSince(rb)) > 60 { return ra > rb ? a : b }
+            return a.usedPercent >= b.usedPercent ? a : b
+        }
+        let latest = max(api.lastUpdated ?? .distantPast, snapshot.lastUpdated ?? .distantPast)
+        return UsageState(
+            primary: pick(api.primary, snapshot.primary),
+            secondary: pick(api.secondary, snapshot.secondary),
+            lastUpdated: latest,
+            connectionStatus: .connected
+        )
+    }
+
+    /// `manual` (Refresh button) skips the min interval but never `retry-after`.
+    private func fetchClaudeUsage(manual: Bool = false) {
+        applyClaudeStatuslineSnapshot()
+        let now = Date()
+        guard now >= claudeRateLimitedUntil else { return }
+        // Small slack so a 30s poll tick that lands a hair early still counts.
+        guard manual || now.timeIntervalSince(claudeLastAttempt) >= claudeApiInterval - 1 else { return }
+        claudeLastAttempt = now
         Task {
             do {
                 let response = try await claudeUsageService.fetchUsage()
-                claudeUsage = .from(claude: response, lastUpdated: Date(), connectionStatus: .connected)
+                claudeApiInterval = Self.claudeBaseInterval
+                claudeApiState = .from(claude: response, lastUpdated: Date(), connectionStatus: .connected)
+                publishClaude()
+            } catch ClaudeUsageError.rateLimited(let retryAfter) {
+                claudeApiInterval = min(claudeApiInterval * 2, Self.claudeMaxInterval)
+                // With nothing on screen yet, retry as soon as the server allows.
+                let floor: TimeInterval = claudeHasData ? claudeApiInterval : 15
+                let wait = max(retryAfter ?? 60, floor) + 2
+                if !claudeHasData {
+                    Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(wait + 1))
+                        self?.fetchClaudeUsage(manual: true)
+                    }
+                }
+                let until = Date().addingTimeInterval(wait)
+                claudeRateLimitedUntil = until
+                Logger.log("Claude usage rate limited, next try in \(Int(wait))s")
+                // Keep the last good numbers visible; only surface it when we have nothing.
+                if !claudeHasData {
+                    let clock = until.formatted(date: .omitted, time: .shortened)
+                    claudeUsage.connectionStatus = .error("rate limited, retry at \(clock)")
+                }
             } catch {
-                claudeUsage.connectionStatus = .error(error.localizedDescription)
+                Logger.log("fetchClaudeUsage failed: \(error)")
+                if !claudeHasData {
+                    claudeUsage.connectionStatus = .error(error.localizedDescription)
+                }
             }
         }
     }
