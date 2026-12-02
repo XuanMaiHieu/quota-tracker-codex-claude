@@ -4,6 +4,8 @@ struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
     @State private var agyTokenInput = ""
     @State private var agyTokenMessage = ""
+    @State private var codexServerTokenInput = ""
+    @State private var codexServerTokenMessage = ""
 
     var body: some View {
         TabView {
@@ -11,6 +13,7 @@ struct SettingsView: View {
             displayTab.tabItem { Text("Display") }
             dataTab.tabItem { Text("Data") }
             agyTab.tabItem { Text("Antigravity") }
+            codexServerTab.tabItem { Text("Codex Server") }
         }
         .padding(20)
         .frame(width: 460, height: 330)
@@ -34,6 +37,7 @@ struct SettingsView: View {
             Toggle("Show Codex", isOn: $settings.showCodex)
             Toggle("Show Claude Code", isOn: $settings.showClaude)
             Toggle("Show Antigravity", isOn: $settings.showAgy)
+            Toggle("Show Codex Server", isOn: $settings.showCodexServer)
         }
     }
 
@@ -62,6 +66,34 @@ struct SettingsView: View {
                 ForEach(AgyBadgeGroup.allCases) { group in
                     Text(group.label).tag(group)
                 }
+            }
+            Text("Token: open <server>/dashboard, sign in, click \"Token cho app\", Copy. Read-only: it cannot run prompts.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// server-codex-api quota: URL + the dashboard's read-only app token (kept in the Keychain).
+    private var codexServerTab: some View {
+        Form {
+            Toggle("Show Codex Server (server-codex-api)", isOn: $settings.showCodexServer)
+            TextField("Server URL", text: $settings.codexServerBaseURL, prompt: Text("http://117.7.0.31:4083"))
+            SecureField("App token", text: $codexServerTokenInput, prompt: Text(settings.hasCodexServerToken ? "saved in Keychain – paste to replace" : "paste token"))
+            HStack {
+                Button("Save token") {
+                    codexServerTokenMessage = settings.saveCodexServerToken(codexServerTokenInput) ? "Saved to Keychain" : "Could not save"
+                    codexServerTokenInput = ""
+                }
+                .disabled(codexServerTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Remove") {
+                    settings.clearCodexServerToken()
+                    codexServerTokenMessage = "Removed"
+                }
+                .disabled(!settings.hasCodexServerToken)
+                Text(codexServerTokenMessage.isEmpty ? (settings.hasCodexServerToken ? "Token saved" : "No token") : codexServerTokenMessage)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Text("Token: open <server>/dashboard, sign in, click \"Token cho app\", Copy. Read-only: it cannot run prompts.")
                 .font(.caption)

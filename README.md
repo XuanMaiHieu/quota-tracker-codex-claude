@@ -1,6 +1,6 @@
 # Codex Meter
 
-App menu bar macOS hiển thị quota **Codex CLI** (5-hour / weekly usage, reset time, đọc trực tiếp từ `codex app-server`) và **Claude Code** (5-hour / 7-day usage, đọc từ endpoint `oauth/usage` bằng chính OAuth token của Claude Code). Xem chi tiết thiết kế ở [`docs/plan.md`](docs/plan.md).
+App menu bar macOS hiển thị quota **Codex CLI** (5-hour / weekly usage, reset time, đọc trực tiếp từ `codex app-server`) và **Claude Code** (5-hour / 7-day usage, đọc từ endpoint `oauth/usage` bằng chính OAuth token của Claude Code). App cũng có thể đọc quota từ các server Antigravity và Codex Server bằng token dashboard chỉ-đọc. Xem chi tiết thiết kế ở [`docs/plan.md`](docs/plan.md).
 
 Trên menu bar, mỗi provider hiện 1 badge màu riêng (Codex xanh teal, Claude Code cam) với 2 ô **5H** / **W** (5-hour và weekly/7-day) và % đã dùng bên dưới, màu chữ % đổi theo mức dùng (xanh → cam → đỏ khi gần hết quota). Nếu chưa fetch được dữ liệu, ô đó hiện `--`.
 
@@ -23,6 +23,22 @@ App còn hiển thị quota các tài khoản **Antigravity (`agy`)** mà một 
 Token hết hạn hoặc bị thu hồi (do đổi mật khẩu dashboard) thì popup báo "token rejected". Khi đó tạo token mới rồi lưu lại.
 
 `Info.plist` có `NSAllowsArbitraryLoads`, vì server thường chạy `http://` trên địa chỉ IP: App Transport Security chặn kiểu này, và ATS không hỗ trợ ngoại lệ theo IP. Khi chạy dev, đặt `CODEXMETER_AGY_TOKEN=<token>` thì app dùng token đó thay cho Keychain.
+
+## Codex Server (server-codex-api)
+
+App còn hiển thị quota các tài khoản **Codex** mà một server `server-codex-api` đang dùng. App chỉ đọc `GET <server>/dashboard/api/status` bằng **token chỉ-đọc** của dashboard; không gọi endpoint chuyển tài khoản hoặc bật/tắt auto-switch.
+
+- **Menu bar:** badge xanh lá riêng, có 5H / W là % **đã dùng** của tài khoản đang dùng.
+- **Popup:** mỗi tài khoản (tài khoản đang dùng có nhãn `LIVE`) có plan, trạng thái `EXHAUSTED` nếu có, thanh 5H/W và giờ reset. Header hiển thị auto-switch, lúc server đang chuyển tài khoản, cảnh báo hết quota toàn bộ, queue, số lần đổi tài khoản và lỗi cuối nếu có.
+
+**Cài đặt:**
+1. Mở `<server>/dashboard`, đăng nhập, bấm **Token cho app**, rồi **Copy**.
+2. Vào *Settings → Codex Server*:
+   - **Server URL**: mặc định `http://117.7.0.31:4083`.
+   - Dán token vào ô **App token**, bấm **Save token**. Token được lưu trong Keychain, mục `dev.hieumike.codexmeter.codex-server-dashboard`.
+3. App lấy dữ liệu theo *Refresh interval*.
+
+Token hết hạn hoặc bị thu hồi thì popup báo "token rejected". Khi đó tạo token mới rồi lưu lại. Khi chạy dev, đặt `CODEXMETER_CODEX_SERVER_TOKEN=<token>` thì app dùng token đó thay cho Keychain.
 
 ## Yêu cầu trước khi cài
 
@@ -57,10 +73,10 @@ Về cơ bản **không cần cấp quyền riêng** (không đụng Accessibili
 ## Sử dụng
 
 - Menu bar hiện badge màu cho từng provider đang bật (5H / W / %). Bấm vào badge để mở popup chi tiết: usage %, thời điểm reset (`Resets in` cho 5-hour, `Resets on` cho weekly/7-day), thời điểm cập nhật gần nhất.
-- **Refresh**: lấy quota mới ngay cho cả 2 provider.
+- **Refresh**: lấy quota mới ngay cho mọi provider đang bật.
 - **Settings**:
   - *General* — bật/tắt Launch at login
-  - *Display* — bật/tắt hiện Codex và/hoặc Claude Code trên menu bar (tắt cả 2 thì menu bar chỉ hiện "Quota off")
+  - *Display* — bật/tắt từng provider trên menu bar (tắt tất cả thì menu bar chỉ hiện "Quota off")
   - *Data* — refresh interval (15s / 30s / 60s)
 
 ## Gỡ cài đặt

@@ -70,6 +70,25 @@ struct PopupView: View {
                 }
             }
 
+            if settings.showCodexServer {
+                Divider()
+
+                HStack {
+                    Image(systemName: "server.rack")
+                        .foregroundStyle(MenuBarLabel.codexServerColor)
+                        .frame(width: 18, height: 18)
+                    Text("Codex Server").font(.subheadline).bold()
+                    Spacer()
+                    StatusBadgeView(status: appState.codexServer.connectionStatus)
+                }
+                CodexServerAccountsView(state: appState.codexServer)
+                if let lastUpdated = appState.codexServer.lastUpdated {
+                    Text("Last updated \(lastUpdated.formatted(date: .omitted, time: .standard))")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             Divider()
 
             HStack {

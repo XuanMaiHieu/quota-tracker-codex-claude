@@ -6,6 +6,7 @@ final class AppState: ObservableObject {
     @Published var usage: UsageState = .notConnected
     @Published var claudeUsage: UsageState = .notConnected
     @Published var agy = AgyState()
+    @Published var codexServer = CodexServerState()
 
     let serverManager = CodexServerManager()
     private let claudeUsageService = ClaudeUsageService()
@@ -14,7 +15,9 @@ final class AppState: ObservableObject {
     private var showCodex = true
     private var showClaude = true
     private var showAgy = true
+    private var showCodexServer = true
     private var agyBaseURL = ""
+    private var codexServerBaseURL = ""
     private var cancellables: Set<AnyCancellable> = []
     private var pollingTask: Task<Void, Never>?
     private var claudeSnapshotTask: Task<Void, Never>?
@@ -126,6 +129,37 @@ final class AppState: ObservableObject {
                 self.fetchAgy()
             }
             .store(in: &cancellables)
+
+        // Codex Server (server-codex-api): same read-only dashboard polling lifecycle as Antigravity.
+        settings.$codexServerBaseURL
+            .sink { [weak self] url in self?.codexServerBaseURL = url }
+            .store(in: &cancellables)
+        settings.$showCodexServer
+            .sink { [weak self] enabled in
+                guard let self else { return }
+                self.showCodexServer = enabled
+                if enabled {
+                    self.fetchCodexServer()
+                } else {
+                    self.codexServer.connectionStatus = .connecting
+                }
+            }
+            .store(in: &cancellables)
+        settings.$codexServerBaseURL
+            .dropFirst()
+            .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
+            .sink { [weak self] _ in
+                guard let self, self.showCodexServer else { return }
+                self.fetchCodexServer()
+            }
+            .store(in: &cancellables)
+        settings.$codexServerTokenRevision
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self, self.showCodexServer else { return }
+                self.fetchCodexServer()
+            }
+            .store(in: &cancellables)
     }
 
     /// Connects to the real `codex app-server`; a successful handshake triggers
@@ -148,6 +182,9 @@ final class AppState: ObservableObject {
         if showAgy {
             fetchAgy()
         }
+        if showCodexServer {
+            fetchCodexServer()
+        }
     }
 
     /// Continuous fallback polling (plan.md §7.3/§10): reconnect itself is handled
@@ -167,6 +204,9 @@ final class AppState: ObservableObject {
                 }
                 if self.showAgy {
                     self.fetchAgy()
+                }
+                if self.showCodexServer {
+                    self.fetchCodexServer()
                 }
             }
         }
@@ -337,6 +377,26 @@ final class AppState: ObservableObject {
             } catch {
                 Logger.log("fetchAgy failed: \(error)")
                 agy.connectionStatus = .error(error.localizedDescription)
+            }
+        }
+    }
+
+    /// Plain HTTPS/HTTP call to server-codex-api with the dashboard's read-only app token.
+    /// This integration only reads `/dashboard/api/status`; it never calls switch or auto endpoints.
+    private func fetchCodexServer() {
+        guard let token = CodexServerTokenStore.read(),
+              !codexServerBaseURL.trimmingCharacters(in: .whitespaces).isEmpty else {
+            codexServer = CodexServerState(connectionStatus: .error(CodexServerStatusError.notConfigured.localizedDescription))
+            return
+        }
+        let service = CodexServerStatusService(baseURL: codexServerBaseURL, token: token)
+        Task {
+            do {
+                let status = try await service.fetchStatus()
+                codexServer = .from(status, lastUpdated: Date())
+            } catch {
+                Logger.log("fetchCodexServer failed: \(error)")
+                codexServer.connectionStatus = .error(error.localizedDescription)
             }
         }
     }
