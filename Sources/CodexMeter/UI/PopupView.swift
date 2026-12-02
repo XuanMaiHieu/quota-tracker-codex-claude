@@ -4,11 +4,41 @@ struct PopupView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var settings: SettingsStore
 
+    /// The popup never grows past the screen: with many providers/accounts the sections scroll
+    /// between the fixed title and button row.
+    private var maxSectionsHeight: CGFloat {
+        let screen = NSScreen.main?.visibleFrame.height ?? 900
+        return max(300, screen - 140)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Codex Meter")
                 .font(.headline)
 
+            ViewThatFits(in: .vertical) {
+                sections
+                ScrollView(.vertical) {
+                    sections.padding(.trailing, 8)
+                }
+            }
+            .frame(maxHeight: maxSectionsHeight)
+
+            Divider()
+
+            HStack {
+                Button("Refresh") { appState.refresh() }
+                Button("Settings") { SettingsWindowController.shared.show(settings: settings) }
+                Spacer()
+                Button("Quit") { NSApplication.shared.terminate(nil) }
+            }
+        }
+        .padding(16)
+        .frame(width: 320)
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: 12) {
             if settings.showCodex {
                 Divider()
 
@@ -96,16 +126,6 @@ struct PopupView: View {
                 }
             }
 
-            Divider()
-
-            HStack {
-                Button("Refresh") { appState.refresh() }
-                Button("Settings") { SettingsWindowController.shared.show(settings: settings) }
-                Spacer()
-                Button("Quit") { NSApplication.shared.terminate(nil) }
-            }
         }
-        .padding(16)
-        .frame(width: 320)
     }
 }

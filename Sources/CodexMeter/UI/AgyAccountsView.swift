@@ -100,7 +100,8 @@ private struct AgyGroupRow: View {
     }
 }
 
-private struct MiniMeter: View {
+/// Compact "5H ▬▬ 12%" meter, shared by the Antigravity and Codex Server sections.
+struct MiniMeter: View {
     let label: String
     let window: UsageWindow?
 
