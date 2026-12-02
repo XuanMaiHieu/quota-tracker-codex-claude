@@ -9,9 +9,18 @@ final class AppState: ObservableObject {
     @Published var codexServer = CodexServerState()
     /// Account the local Codex CLI is signed in to (changes with `codex-auth switch`).
     @Published var localCodexAccount: LocalCodexAccount?
+    /// Saved accounts returned by `codex-auth list --skip-api --json`.
+    @Published private(set) var codexAuthAccounts: [CodexAuthAccount] = []
+    @Published private(set) var codexAuthAvailable = false
+    @Published private(set) var codexAuthError: String?
+    @Published private(set) var codexAuthBusy = false
+    @Published private(set) var codexAuthLoginURL: URL?
+    @Published private(set) var codexAuthDeviceCode: String?
+    @Published private(set) var codexAuthLoginMessage: String?
 
     let serverManager = CodexServerManager()
     private let claudeUsageService = ClaudeUsageService()
+    private let codexAuthCLI = CodexAuthCLI()
     /// Fallback polling interval; overridden by SettingsStore in M5.
     var refreshIntervalSeconds: Double = 30
     private var showCodex = true
@@ -57,6 +66,7 @@ final class AppState: ObservableObject {
             fetchClaudeUsage()
             startPollingLoop()
         }
+        refreshCodexAccounts()
     }
 
     /// `systemUptime` already accounts for time spent before login, so a login-item
@@ -186,6 +196,135 @@ final class AppState: ObservableObject {
         }
         if showCodexServer {
             fetchCodexServer()
+        }
+        refreshCodexAccounts()
+    }
+
+    /// Refreshes only codex-auth's local registry (no account/usage API calls).
+    func refreshCodexAccounts() {
+        // A sign-in holds codex-auth for up to 10 minutes; poll ticks must not queue up behind it.
+        guard !codexAuthBusy else { return }
+        Task { [weak self] in await self?.loadCodexAccounts(afterMutation: false) }
+    }
+
+    func switchCodexAccount(_ account: CodexAuthAccount) {
+        guard !account.active, !codexAuthBusy else { return }
+        runCodexAuthMutation {
+            try await self.codexAuthCLI.switchAccount(account.accountKey)
+        }
+    }
+
+    func renameCodexAccount(_ account: CodexAuthAccount, alias: String) {
+        guard !codexAuthBusy else { return }
+        runCodexAuthMutation {
+            try await self.codexAuthCLI.setAlias(alias, for: account.accountKey)
+        }
+    }
+
+    func clearCodexAccountAlias(_ account: CodexAuthAccount) {
+        guard !codexAuthBusy else { return }
+        runCodexAuthMutation {
+            try await self.codexAuthCLI.clearAlias(for: account.accountKey)
+        }
+    }
+
+    func removeCodexAccount(_ account: CodexAuthAccount) {
+        guard !codexAuthBusy else { return }
+        runCodexAuthMutation {
+            _ = try await self.codexAuthCLI.remove(account.accountKey)
+        }
+    }
+
+    func addCodexAccount(name: String, deviceAuth: Bool) {
+        guard !codexAuthBusy else { return }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedName.isEmpty {
+            do { _ = try CodexAuthCLI.validatedAlias(trimmedName) }
+            catch { codexAuthError = error.localizedDescription; return }
+        }
+        codexAuthBusy = true
+        codexAuthError = nil
+        codexAuthLoginURL = nil
+        codexAuthDeviceCode = nil
+        codexAuthLoginMessage = "Waiting for ChatGPT sign-in…"
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.codexAuthCLI.login(deviceAuth: deviceAuth) { [weak self] update in
+                    Task { @MainActor in
+                        self?.codexAuthLoginURL = update.loginURL ?? self?.codexAuthLoginURL
+                        self?.codexAuthDeviceCode = update.deviceCode ?? self?.codexAuthDeviceCode
+                        if update.deviceCode != nil { self?.codexAuthLoginMessage = "Enter the device code, then finish sign-in." }
+                    }
+                }
+                let list = try await self.codexAuthCLI.list()
+                if !trimmedName.isEmpty, let active = list.accounts.first(where: { $0.accountKey == list.activeAccountKey }) {
+                    try await self.codexAuthCLI.setAlias(trimmedName, for: active.accountKey)
+                }
+                await self.loadCodexAccounts(afterMutation: true)
+                self.codexAuthLoginMessage = nil
+            } catch {
+                self.codexAuthError = error.localizedDescription
+                self.codexAuthLoginMessage = nil
+            }
+            self.codexAuthBusy = false
+        }
+    }
+
+    func cancelCodexAuthLogin() {
+        guard codexAuthBusy else { return }
+        codexAuthLoginMessage = "Cancelling…"
+        Task { await codexAuthCLI.cancelLogin() }
+    }
+
+    private func runCodexAuthMutation(_ operation: @escaping () async throws -> Void) {
+        codexAuthBusy = true
+        codexAuthError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await operation()
+                await self.loadCodexAccounts(afterMutation: true)
+            } catch {
+                self.codexAuthError = error.localizedDescription
+            }
+            self.codexAuthBusy = false
+        }
+    }
+
+    private func loadCodexAccounts(afterMutation: Bool) async {
+        let installed = await codexAuthCLI.isInstalled()
+        codexAuthAvailable = installed
+        guard installed else {
+            codexAuthAccounts = []
+            codexAuthError = "codex-auth not installed — npm i -g @loongphy/codex-auth"
+            return
+        }
+        do {
+            let list = try await codexAuthCLI.list()
+            codexAuthAccounts = list.accounts
+            codexAuthError = nil
+            if afterMutation { await applyCodexAccountMutation() }
+        } catch {
+            codexAuthError = error.localizedDescription
+        }
+    }
+
+    /// `switch`, `remove` and `login` rewrite auth.json. Reload it now and
+    /// restart our app-server immediately when its startup account is stale.
+    private func applyCodexAccountMutation() async {
+        localCodexAccount = LocalCodexAccount.current()
+        guard showCodex else { return }
+        if usage.connectionStatus == .connected,
+           let account = localCodexAccount,
+           let started = serverManager.startedAccountId,
+           account.accountId != started {
+            usage = .notConnected
+            await serverManager.restart()
+        } else if usage.connectionStatus == .connected {
+            fetchQuota()
+        } else {
+            connect()
         }
     }
 

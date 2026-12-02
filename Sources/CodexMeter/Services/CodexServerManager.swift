@@ -150,7 +150,7 @@ final class CodexServerManager: ObservableObject {
     /// minimal system PATH that does NOT include Homebrew/nvm/etc — the process's
     /// own PATH alone is not enough, so common install dirs and a login-shell
     /// lookup are tried as fallbacks.
-    private static func resolveCodexPath() -> String? {
+    nonisolated private static func resolveCodexPath() -> String? {
         let fileManager = FileManager.default
         let envPath = ProcessInfo.processInfo.environment["PATH"] ?? ""
         var searchDirs = envPath.split(separator: ":").map(String.init)
@@ -168,9 +168,15 @@ final class CodexServerManager: ObservableObject {
         return resolveViaLoginShell()
     }
 
+    /// The account manager needs the same executable directory in PATH because
+    /// `codex-auth login` delegates to `codex login`.
+    nonisolated static func resolvedCodexPathForChildProcess() -> String? {
+        resolveCodexPath()
+    }
+
     /// Runs the user's login shell to pick up PATH entries added by shell
     /// profiles (nvm, custom installers, etc) that a bare GUI process misses.
-    private static func resolveViaLoginShell() -> String? {
+    nonisolated private static func resolveViaLoginShell() -> String? {
         let shell = ProcessInfo.processInfo.environment["SHELL"] ?? "/bin/zsh"
         let process = Process()
         process.executableURL = URL(fileURLWithPath: shell)

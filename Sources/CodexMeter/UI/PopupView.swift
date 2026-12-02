@@ -67,7 +67,7 @@ struct PopupView: View {
 
             HStack {
                 Button("Refresh") { appState.refresh() }
-                Button("Settings") { SettingsWindowController.shared.show(settings: settings) }
+                Button("Settings") { SettingsWindowController.shared.show(settings: settings, appState: appState) }
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
             }
@@ -90,13 +90,7 @@ struct PopupView: View {
                     Spacer()
                     StatusBadgeView(status: appState.usage.connectionStatus)
                 }
-                if let account = appState.localCodexAccount {
-                    Text(account.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
+                localCodexAccountPicker
                 UsageRowView(title: "5-hour usage", window: appState.usage.primary, resetLabel: "Resets in")
                 UsageRowView(title: "Weekly usage", window: appState.usage.secondary, resetLabel: "Resets on")
                 if let lastUpdated = appState.usage.lastUpdated {
@@ -165,6 +159,46 @@ struct PopupView: View {
                 }
             }
 
+        }
+    }
+
+    @ViewBuilder
+    private var localCodexAccountPicker: some View {
+        let accounts = appState.codexAuthAccounts
+        if appState.codexAuthAvailable, accounts.count >= 2 {
+            Menu {
+                ForEach(accounts) { account in
+                    Button { appState.switchCodexAccount(account) } label: {
+                        if account.active {
+                            Label(account.label, systemImage: "checkmark")
+                        } else {
+                            Text(account.label)
+                        }
+                    }
+                    .disabled(account.active || appState.codexAuthBusy)
+                }
+                Divider()
+                Button("Manage accounts…") {
+                    SettingsWindowController.shared.show(settings: settings, appState: appState, tab: .codexAccounts)
+                }
+            } label: {
+                Text((accounts.first(where: { $0.active })?.label) ?? appState.localCodexAccount?.label ?? "Codex account")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+        } else if appState.codexAuthAvailable {
+            HStack(spacing: 8) {
+                if let account = accounts.first {
+                    Text(account.label).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                } else if let account = appState.localCodexAccount {
+                    Text(account.label).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                }
+                Button("Manage") { SettingsWindowController.shared.show(settings: settings, appState: appState, tab: .codexAccounts) }
+                    .controlSize(.small)
+            }
+        } else if let error = appState.codexAuthError {
+            Text(error).font(.caption).foregroundStyle(.secondary)
+        } else if let account = appState.localCodexAccount {
+            Text(account.label).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
