@@ -8,9 +8,12 @@ struct PopupView: View {
     @State private var scrollOffset: CGFloat = 0
     private static let fadeHeight: CGFloat = 28
 
-    private var visibleHeight: CGFloat { min(max(contentHeight, 1), maxSectionsHeight) }
-    private var hiddenAbove: Bool { scrollOffset < -1 }
-    private var hiddenBelow: Bool { contentHeight + scrollOffset > visibleHeight + 1 }
+    private var visibleHeight: CGFloat { min(max(contentHeight, 1), maxSectionsHeight) }  // never taller than the limit
+    /// `contentHeight` is the sections' own height (measured before the bottom padding).
+    private var scrollable: Bool { contentHeight > maxSectionsHeight }
+    private var bottomPadding: CGFloat { scrollable ? Self.fadeHeight : 0 }
+    private var hiddenAbove: Bool { scrollOffset < -2 }
+    private var hiddenBelow: Bool { contentHeight + bottomPadding + scrollOffset > visibleHeight + 2 }
 
     /// Opaque in the middle; each edge fades to clear only while content is hidden past it.
     private var edgeFade: some View {
@@ -50,6 +53,8 @@ struct PopupView: View {
                                 .preference(key: SectionsOffsetKey.self, value: proxy.frame(in: .named("sections")).minY)
                         }
                     )
+                    // Room after the last row so it can scroll fully out of the bottom fade.
+                    .padding(.bottom, bottomPadding)
             }
             .coordinateSpace(name: "sections")
             .scrollIndicators(.never)
