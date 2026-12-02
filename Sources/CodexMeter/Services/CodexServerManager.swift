@@ -13,6 +13,8 @@ final class CodexServerManager: ObservableObject {
     private var reconnectTask: Task<Void, Never>?
     private var reconnectAttempt = 0
     private var isStoppedIntentionally = false
+    /// Account id in auth.json when the running app-server started (it never re-reads the file).
+    private(set) var startedAccountId: String?
 
     /// plan.md §11: 2s, 5s, 10s, capped at 60s.
     private static let backoffSteps: [Double] = [2, 5, 10, 20, 40, 60]
@@ -27,6 +29,7 @@ final class CodexServerManager: ObservableObject {
             return
         }
 
+        startedAccountId = LocalCodexAccount.current()?.accountId
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executablePath)
         process.arguments = ["app-server", "--listen", "stdio://"]
@@ -92,6 +95,13 @@ final class CodexServerManager: ObservableObject {
         process?.terminate()
         process = nil
         stdinHandle = nil
+    }
+
+    /// Restart so the new process loads the current auth.json (after an account switch).
+    func restart() async {
+        stop()
+        await rpcClient.failAllPending(with: RPCError.processExited(0))
+        await start()
     }
 
     private func performHandshake() async throws {

@@ -21,6 +21,13 @@ struct PopupView: View {
                     Spacer()
                     StatusBadgeView(status: appState.usage.connectionStatus)
                 }
+                if let account = appState.localCodexAccount {
+                    Text(account.label)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
                 UsageRowView(title: "5-hour usage", window: appState.usage.primary, resetLabel: "Resets in")
                 UsageRowView(title: "Weekly usage", window: appState.usage.secondary, resetLabel: "Resets on")
                 if let lastUpdated = appState.usage.lastUpdated {

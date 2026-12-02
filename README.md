@@ -6,6 +6,10 @@ Trên menu bar, mỗi provider hiện 1 badge màu riêng (Codex xanh teal, Clau
 
 Quota Claude Code lấy được nếu bạn đã đăng nhập `claude` CLI trên máy (token đọc từ Keychain "Claude Code-credentials", hoặc từ `~/.claude/.credentials.json` nếu không dùng Keychain). Nếu chưa đăng nhập, phần Claude trong popup sẽ báo lỗi "not logged in" thay vì crash.
 
+### Đổi tài khoản Codex trên máy (codex-auth)
+
+Popup hiện account mà Codex CLI đang đăng nhập ngay dưới tiêu đề Codex, dạng `acc2 · email`. Alias lấy từ registry của [codex-auth](https://github.com/loongphy/codex-auth). `codex app-server` chỉ đọc `~/.codex/auth.json` một lần lúc khởi động, nên mỗi lần refresh app so account id trong file với account mà app-server đã nạp. Thấy khác (sau `codex-auth switch …`) thì app khởi động lại app-server và hiện quota của account mới. Chậm nhất là một chu kỳ refresh; bấm **Refresh** thì có ngay. Codex refresh token cũng ghi lại `auth.json`, nhưng account id không đổi nên không gây khởi động lại. Có biến `CODEX_HOME` thì app đọc ở đó.
+
 ## Antigravity (server-agy-api)
 
 App còn hiển thị quota các tài khoản **Antigravity (`agy`)** mà một server [`server-agy-api`](https://github.com/internal-tool-abc/server-agy-api) đang dùng. App đọc `GET <server>/dashboard/api/status` bằng **token chỉ-đọc** của dashboard. Token này không gọi được model và không tạo được token mới.

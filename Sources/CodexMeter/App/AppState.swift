@@ -7,6 +7,8 @@ final class AppState: ObservableObject {
     @Published var claudeUsage: UsageState = .notConnected
     @Published var agy = AgyState()
     @Published var codexServer = CodexServerState()
+    /// Account the local Codex CLI is signed in to (changes with `codex-auth switch`).
+    @Published var localCodexAccount: LocalCodexAccount?
 
     let serverManager = CodexServerManager()
     private let claudeUsageService = ClaudeUsageService()
@@ -230,6 +232,16 @@ final class AppState: ObservableObject {
     private static let fetchQuotaBackoffSteps: [Double] = [2, 4, 8, 15, 30]
 
     private func fetchQuota(attempt: Int = 0) {
+        // The app-server keeps the login it started with: after an account switch its quota
+        // would be the previous account's. Restart it; the `.connected` sink fetches again.
+        let account = LocalCodexAccount.current()
+        localCodexAccount = account
+        if attempt == 0, let account, let started = serverManager.startedAccountId, account.accountId != started {
+            Logger.log("Local Codex account changed (\(account.label)), restarting codex app-server")
+            usage = .notConnected
+            Task { await serverManager.restart() }
+            return
+        }
         Task {
             let service = UsagePollingService(rpcClient: serverManager.rpcClient)
             do {
