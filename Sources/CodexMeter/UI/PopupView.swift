@@ -4,6 +4,26 @@ struct PopupView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var settings: SettingsStore
     @State private var contentHeight: CGFloat = 400
+    /// minY of the content inside the scroll area: 0 at the top, negative once scrolled.
+    @State private var scrollOffset: CGFloat = 0
+    private static let fadeHeight: CGFloat = 28
+
+    private var visibleHeight: CGFloat { min(max(contentHeight, 1), maxSectionsHeight) }
+    private var hiddenAbove: Bool { scrollOffset < -1 }
+    private var hiddenBelow: Bool { contentHeight + scrollOffset > visibleHeight + 1 }
+
+    /// Opaque in the middle; each edge fades to clear only while content is hidden past it.
+    private var edgeFade: some View {
+        VStack(spacing: 0) {
+            LinearGradient(colors: [hiddenAbove ? .clear : .black, .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.fadeHeight)
+            Color.black
+            LinearGradient(colors: [.black, hiddenBelow ? .clear : .black], startPoint: .top, endPoint: .bottom)
+                .frame(height: Self.fadeHeight)
+        }
+        .animation(.easeOut(duration: 0.15), value: hiddenAbove)
+        .animation(.easeOut(duration: 0.15), value: hiddenBelow)
+    }
 
     /// The whole popup stays within 70% of the screen height: past that the sections scroll
     /// between the fixed title and button row (~100 pt together with the padding).
@@ -19,17 +39,24 @@ struct PopupView: View {
 
             // The scroll area is exactly as tall as its content (measured below), capped at the
             // limit: a bare ScrollView in a MenuBarExtra window collapses to a small height.
+            // No scroll bar (it would take a gutter and misalign the rows); instead the top and
+            // bottom edges fade out while there is more content hidden in that direction.
             ScrollView(.vertical) {
                 sections
-                    .padding(.trailing, contentHeight > maxSectionsHeight ? 8 : 0)
                     .background(
                         GeometryReader { proxy in
-                            Color.clear.preference(key: SectionsHeightKey.self, value: proxy.size.height)
+                            Color.clear
+                                .preference(key: SectionsHeightKey.self, value: proxy.size.height)
+                                .preference(key: SectionsOffsetKey.self, value: proxy.frame(in: .named("sections")).minY)
                         }
                     )
             }
-            .frame(height: min(max(contentHeight, 1), maxSectionsHeight))
+            .coordinateSpace(name: "sections")
+            .scrollIndicators(.never)
+            .frame(height: visibleHeight)
+            .mask(edgeFade)
             .onPreferenceChange(SectionsHeightKey.self) { contentHeight = $0 }
+            .onPreferenceChange(SectionsOffsetKey.self) { scrollOffset = $0 }
 
             Divider()
 
@@ -140,4 +167,9 @@ struct PopupView: View {
 private struct SectionsHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
+}
+
+private struct SectionsOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
