@@ -3,6 +3,7 @@ import SwiftUI
 struct PopupView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var settings: SettingsStore
+    @State private var contentHeight: CGFloat = 400
 
     /// The whole popup stays within 70% of the screen height: past that the sections scroll
     /// between the fixed title and button row (~100 pt together with the padding).
@@ -16,13 +17,19 @@ struct PopupView: View {
             Text("Codex Meter")
                 .font(.headline)
 
-            ViewThatFits(in: .vertical) {
+            // The scroll area is exactly as tall as its content (measured below), capped at the
+            // limit: a bare ScrollView in a MenuBarExtra window collapses to a small height.
+            ScrollView(.vertical) {
                 sections
-                ScrollView(.vertical) {
-                    sections.padding(.trailing, 8)
-                }
+                    .padding(.trailing, contentHeight > maxSectionsHeight ? 8 : 0)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: SectionsHeightKey.self, value: proxy.size.height)
+                        }
+                    )
             }
-            .frame(maxHeight: maxSectionsHeight)
+            .frame(height: min(max(contentHeight, 1), maxSectionsHeight))
+            .onPreferenceChange(SectionsHeightKey.self) { contentHeight = $0 }
 
             Divider()
 
@@ -128,4 +135,9 @@ struct PopupView: View {
 
         }
     }
+}
+
+private struct SectionsHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
