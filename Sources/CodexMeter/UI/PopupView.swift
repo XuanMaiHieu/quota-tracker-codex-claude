@@ -4,11 +4,11 @@ struct PopupView: View {
     @EnvironmentObject var appState: AppState
     @EnvironmentObject var settings: SettingsStore
 
-    /// The popup never grows past the screen: with many providers/accounts the sections scroll
-    /// between the fixed title and button row.
+    /// The whole popup stays within 70% of the screen height: past that the sections scroll
+    /// between the fixed title and button row (~100 pt together with the padding).
     private var maxSectionsHeight: CGFloat {
         let screen = NSScreen.main?.visibleFrame.height ?? 900
-        return max(300, screen - 140)
+        return max(250, screen * 0.7 - 100)
     }
 
     var body: some View {
@@ -34,7 +34,7 @@ struct PopupView: View {
             }
         }
         .padding(16)
-        .frame(width: 320)
+        .frame(width: 380)
     }
 
     private var sections: some View {
