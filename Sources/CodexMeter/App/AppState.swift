@@ -14,6 +14,7 @@ final class AppState: ObservableObject {
     @Published private(set) var codexAuthAvailable = false
     @Published private(set) var codexAuthError: String?
     @Published private(set) var codexAuthBusy = false
+    @Published private(set) var codexAuthRefreshing = false
     @Published private(set) var codexAuthLoginURL: URL?
     @Published private(set) var codexAuthDeviceCode: String?
     @Published private(set) var codexAuthLoginMessage: String?
@@ -203,12 +204,23 @@ final class AppState: ObservableObject {
     /// Refreshes only codex-auth's local registry (no account/usage API calls).
     func refreshCodexAccounts() {
         // A sign-in holds codex-auth for up to 10 minutes; poll ticks must not queue up behind it.
-        guard !codexAuthBusy else { return }
+        guard !codexAuthBusy, !codexAuthRefreshing else { return }
         Task { [weak self] in await self?.loadCodexAccounts(afterMutation: false) }
     }
 
+    /// Fetch fresh quota for saved accounts when the picker is opened.
+    func refreshCodexAccountUsage() {
+        guard !codexAuthBusy, !codexAuthRefreshing else { return }
+        codexAuthRefreshing = true
+        Task { [weak self] in
+            guard let self else { return }
+            await self.loadCodexAccounts(afterMutation: false, refreshUsage: true)
+            self.codexAuthRefreshing = false
+        }
+    }
+
     func switchCodexAccount(_ account: CodexAuthAccount) {
-        guard !account.active, !codexAuthBusy else { return }
+        guard !account.active, !codexAuthBusy, !codexAuthRefreshing else { return }
         runCodexAuthMutation {
             try await self.codexAuthCLI.switchAccount(account.accountKey)
         }
@@ -292,7 +304,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    private func loadCodexAccounts(afterMutation: Bool) async {
+    private func loadCodexAccounts(afterMutation: Bool, refreshUsage: Bool = false) async {
         let installed = await codexAuthCLI.isInstalled()
         codexAuthAvailable = installed
         guard installed else {
@@ -301,7 +313,7 @@ final class AppState: ObservableObject {
             return
         }
         do {
-            let list = try await codexAuthCLI.list()
+            let list = try await codexAuthCLI.list(refreshUsage: refreshUsage)
             codexAuthAccounts = list.accounts
             codexAuthError = nil
             if afterMutation { await applyCodexAccountMutation() }

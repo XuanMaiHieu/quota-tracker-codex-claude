@@ -78,10 +78,23 @@ struct SettingsView: View {
                             HStack(spacing: 8) { if let plan = account.plan { Text(plan) }; if let usage = account.usageLabel { Text(usage) } }.font(.caption2).foregroundStyle(.secondary)
                         }
                         Spacer(minLength: 8)
-                        Button("Switch") { appState.switchCodexAccount(account) }.disabled(account.active || appState.codexAuthBusy)
-                        Button("Rename") { renameText = account.alias ?? account.name; renameAccount = account }.disabled(appState.codexAuthBusy)
-                        Button("Remove", role: .destructive) { removeAccount = account }.disabled(appState.codexAuthBusy)
-                    }.padding(.vertical, 2)
+                        if !account.active {
+                            Button("Switch") { appState.switchCodexAccount(account) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(appState.codexAuthBusy || appState.codexAuthRefreshing)
+                        }
+                        Menu {
+                            Button("Rename") { renameText = account.alias ?? account.name; renameAccount = account }
+                            Button("Remove", role: .destructive) { removeAccount = account }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .menuStyle(.borderlessButton)
+                        .accessibilityLabel("More actions for \(account.name)")
+                        .disabled(appState.codexAuthBusy)
+                    }
+                    .padding(.vertical, 5)
+                    .listRowBackground(account.active ? Color.accentColor.opacity(0.10) : Color.clear)
                 }.listStyle(.bordered).frame(minHeight: 170)
             }
         }

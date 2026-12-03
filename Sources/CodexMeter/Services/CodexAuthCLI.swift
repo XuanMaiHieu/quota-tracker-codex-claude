@@ -36,8 +36,19 @@ struct CodexAuthAccount: Codable, Identifiable, Equatable {
 }
 
 struct CodexAuthUsage: Codable, Equatable {
+    let source: String?
+    let updatedAt: Int?
     let primary: CodexAuthUsageWindow?
     let secondary: CodexAuthUsageWindow?
+    let refresh: CodexAuthUsageRefresh?
+
+    enum CodingKeys: String, CodingKey {
+        case source, updatedAt = "updated_at", primary, secondary, refresh
+    }
+}
+
+struct CodexAuthUsageRefresh: Codable, Equatable {
+    let status: String
 }
 
 struct CodexAuthUsageWindow: Codable, Equatable {
@@ -140,10 +151,10 @@ actor CodexAuthCLI {
 
     func isInstalled() -> Bool { resolveLaunch() != nil }
 
-    func list() async throws -> CodexAuthList {
+    func list(refreshUsage: Bool = false) async throws -> CodexAuthList {
         await acquire()
         defer { release() }
-        let result = try await run(arguments: ["list", "--skip-api", "--json"])
+        let result = try await run(arguments: ["list", refreshUsage ? "--api" : "--skip-api", "--json"])
         let list: CodexAuthList = try decodeJSON(result)
         guard list.schemaVersion == 1 else { throw CodexAuthError.unsupportedSchema(list.schemaVersion) }
         return list

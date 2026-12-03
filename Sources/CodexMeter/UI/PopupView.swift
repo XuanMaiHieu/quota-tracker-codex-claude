@@ -6,6 +6,7 @@ struct PopupView: View {
     @State private var contentHeight: CGFloat = 400
     /// minY of the content inside the scroll area: 0 at the top, negative once scrolled.
     @State private var scrollOffset: CGFloat = 0
+    @State private var accountsExpanded = false
     private static let fadeHeight: CGFloat = 28
 
     private var visibleHeight: CGFloat { min(max(contentHeight, 1), maxSectionsHeight) }  // never taller than the limit
@@ -74,6 +75,10 @@ struct PopupView: View {
         }
         .padding(16)
         .frame(width: 380)
+        // Keep the menu-bar window translucent while providing a stable dark
+        // surface for secondary labels over bright desktop backgrounds.
+        .background(Color(red: 0.145, green: 0.192, blue: 0.243).opacity(0.85))
+        .preferredColorScheme(.dark)
     }
 
     private var sections: some View {
@@ -165,41 +170,116 @@ struct PopupView: View {
     @ViewBuilder
     private var localCodexAccountPicker: some View {
         let accounts = appState.codexAuthAccounts
-        if appState.codexAuthAvailable, accounts.count >= 2 {
-            Menu {
-                ForEach(accounts) { account in
-                    Button { appState.switchCodexAccount(account) } label: {
-                        if account.active {
-                            Label(account.label, systemImage: "checkmark")
-                        } else {
-                            Text(account.label)
+        if appState.codexAuthAvailable {
+            let active = accounts.first(where: { $0.active })
+            VStack(alignment: .leading, spacing: 7) {
+                Button {
+                    accountsExpanded.toggle()
+                    if accountsExpanded { appState.refreshCodexAccountUsage() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text(active?.name ?? appState.localCodexAccount?.label ?? "No active account")
+                            .font(.caption).bold().lineLimit(1)
+                        if active != nil {
+                            Text("CURRENT")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.green)
+                        }
+                        Spacer(minLength: 4)
+                        Text(accounts.count > 1 ? "Switch account" : "Manage account")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Image(systemName: accountsExpanded ? "chevron.up" : "chevron.down")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .accessibilityLabel("Codex account: \(active?.name ?? "none"). Show accounts")
+
+                if accountsExpanded {
+                    if appState.codexAuthRefreshing {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Checking account quotas…")
+                                .font(.caption2).foregroundStyle(.secondary)
                         }
                     }
-                    .disabled(account.active || appState.codexAuthBusy)
+                    ForEach(accounts) { account in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(spacing: 8) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        Text(account.name).font(.caption).bold().lineLimit(1)
+                                        if account.active {
+                                            Text("CURRENT")
+                                                .font(.system(size: 9, weight: .bold))
+                                                .foregroundStyle(.green)
+                                        }
+                                    }
+                                    if let email = account.email, email != account.name {
+                                        Text(email).font(.caption2).foregroundStyle(.secondary)
+                                            .lineLimit(1).truncationMode(.middle)
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                if !account.active {
+                                    Button("Switch") { appState.switchCodexAccount(account) }
+                                        .controlSize(.small)
+                                        .disabled(appState.codexAuthBusy || appState.codexAuthRefreshing)
+                                }
+                            }
+                            HStack(spacing: 12) {
+                                accountMeter("5H", percent: account.usage?.primary?.usedPercent)
+                                accountMeter("W", percent: account.usage?.secondary?.usedPercent)
+                            }
+                            Text(accountUsageStatus(account))
+                                .font(.caption2).foregroundStyle(.secondary)
+                        }
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.white.opacity(account.active ? 0.12 : 0.06), in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    if appState.codexAuthBusy {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Updating accounts…").font(.caption2).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let error = appState.codexAuthError {
+                        Text(error).font(.caption2).foregroundStyle(.red)
+                    }
+                    Button("Manage accounts…") {
+                        SettingsWindowController.shared.show(settings: settings, appState: appState, tab: .codexAccounts)
+                    }
+                    .font(.caption)
                 }
-                Divider()
-                Button("Manage accounts…") {
-                    SettingsWindowController.shared.show(settings: settings, appState: appState, tab: .codexAccounts)
-                }
-            } label: {
-                Text((accounts.first(where: { $0.active })?.label) ?? appState.localCodexAccount?.label ?? "Codex account")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-            }
-        } else if appState.codexAuthAvailable {
-            HStack(spacing: 8) {
-                if let account = accounts.first {
-                    Text(account.label).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                } else if let account = appState.localCodexAccount {
-                    Text(account.label).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
-                }
-                Button("Manage") { SettingsWindowController.shared.show(settings: settings, appState: appState, tab: .codexAccounts) }
-                    .controlSize(.small)
             }
         } else if let error = appState.codexAuthError {
             Text(error).font(.caption).foregroundStyle(.secondary)
         } else if let account = appState.localCodexAccount {
             Text(account.label).font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func accountMeter(_ label: String, percent: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("\(label) \(percent.map { "\(Int($0.rounded()))%" } ?? "—")")
+                .font(.caption2.monospacedDigit())
+            ProgressView(value: percent ?? 0, total: 100)
+                .tint(UsageColor.forPercent(percent))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func accountUsageStatus(_ account: CodexAuthAccount) -> String {
+        guard let usage = account.usage, let timestamp = usage.updatedAt else { return "No quota recorded" }
+        let time = Date(timeIntervalSince1970: TimeInterval(timestamp))
+            .formatted(date: .abbreviated, time: .shortened)
+        return usage.source == "api" && usage.refresh?.status == "ok"
+            ? "Live · updated \(time)" : "Last known · \(time)"
     }
 }
 
